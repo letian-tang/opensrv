@@ -72,7 +72,7 @@ pub struct Column {
     /// Note that this is *technically* the column's alias.
     pub column: String,
     /// Column length (in bytes) reported through COLUMN_DEFINITION41.
-    /// 0 means "use default".
+    /// Zero is a valid length and is sent unchanged, including for empty expressions.
     pub collen: u32,
     /// This column's type>
     pub coltype: ColumnType,

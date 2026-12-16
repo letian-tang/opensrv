@@ -1911,6 +1911,13 @@ pub enum ErrorKind {
     ER_GTID_UNSAFE_BINLOG_SPLITTABLE_STATEMENT_AND_GTID_GROUP = 1884,
     /// Slave has more GTIDs than the master has, using the master's SERVER_UUID. This may indicate that the end of the binary log was truncated or that the last binary log file was lost, e.g., after a power or disk failure when sync_binlog != 1. The master may or may not have rolled back transactions that were already replicated to the slave. Suggest to replicate any transactions that master has rolled back from slave to master, and/or commit empty transactions on master to account for transactions that have been committed on master but are not included in GTID_EXECUTED.
     ER_SLAVE_HAS_MORE_GTIDS_THAN_MASTER = 1885,
+    ER_AGGREGATE_ORDER_NON_AGG_QUERY = 3029,
+    ER_STD_OVERFLOW_ERROR = 3049,
+    ER_FIELD_IN_ORDER_NOT_SELECT = 3065,
+    ER_AGGREGATE_IN_ORDER_NOT_SELECT = 3066,
+    ER_LONGITUDE_OUT_OF_RANGE = 3616,
+    ER_LATITUDE_OUT_OF_RANGE = 3617,
+    ER_NONPOSITIVE_RADIUS = 3706,
 }
 
 impl From<u16> for ErrorKind {
@@ -2804,6 +2811,13 @@ impl From<u16> for ErrorKind {
             1883_u16 => ErrorKind::ER_PLUGIN_CANNOT_BE_UNINSTALLED,
             1884_u16 => ErrorKind::ER_GTID_UNSAFE_BINLOG_SPLITTABLE_STATEMENT_AND_GTID_GROUP,
             1885_u16 => ErrorKind::ER_SLAVE_HAS_MORE_GTIDS_THAN_MASTER,
+            3029_u16 => ErrorKind::ER_AGGREGATE_ORDER_NON_AGG_QUERY,
+            3049_u16 => ErrorKind::ER_STD_OVERFLOW_ERROR,
+            3065_u16 => ErrorKind::ER_FIELD_IN_ORDER_NOT_SELECT,
+            3066_u16 => ErrorKind::ER_AGGREGATE_IN_ORDER_NOT_SELECT,
+            3616_u16 => ErrorKind::ER_LONGITUDE_OUT_OF_RANGE,
+            3617_u16 => ErrorKind::ER_LATITUDE_OUT_OF_RANGE,
+            3706_u16 => ErrorKind::ER_NONPOSITIVE_RADIUS,
             _ => ErrorKind::ER_UNKNOWN_ERROR,
         }
     }
@@ -2862,7 +2876,10 @@ impl ErrorKind {
             ErrorKind::ER_XA_RBDEADLOCK => b"XA102",
             ErrorKind::ER_XAER_OUTSIDE => b"XAE09",
             ErrorKind::ER_DATETIME_FUNCTION_OVERFLOW => b"22008",
-            ErrorKind::ER_WARN_DATA_OUT_OF_RANGE
+            ErrorKind::ER_LONGITUDE_OUT_OF_RANGE => b"22S02",
+            ErrorKind::ER_LATITUDE_OUT_OF_RANGE => b"22S03",
+            ErrorKind::ER_NONPOSITIVE_RADIUS
+            | ErrorKind::ER_WARN_DATA_OUT_OF_RANGE
             | ErrorKind::ER_CANT_CREATE_GEOMETRY_OBJECT
             | ErrorKind::ER_DATA_OUT_OF_RANGE => b"22003",
             ErrorKind::ER_CANT_DO_THIS_DURING_AN_TRANSACTION
@@ -3095,6 +3112,10 @@ impl ErrorKind {
             | ErrorKind::ER_NO_UNIQUE_LOGFILE
             | ErrorKind::ER_TABLE_NOT_LOCKED_FOR_WRITE
             | ErrorKind::ER_TABLE_NOT_LOCKED
+            | ErrorKind::ER_AGGREGATE_ORDER_NON_AGG_QUERY
+            | ErrorKind::ER_FIELD_IN_ORDER_NOT_SELECT
+            | ErrorKind::ER_STD_OVERFLOW_ERROR
+            | ErrorKind::ER_AGGREGATE_IN_ORDER_NOT_SELECT
             | ErrorKind::ER_UNKNOWN_ERROR
             | ErrorKind::ER_WRONG_PARAMETERS_TO_PROCEDURE
             | ErrorKind::ER_INVALID_GROUP_FUNC_USE
@@ -3707,6 +3728,34 @@ impl ErrorKind {
             ErrorKind::ER_WRONG_NUMBER_OF_COLUMNS_IN_SELECT
             | ErrorKind::ER_OPERAND_COLUMNS
             | ErrorKind::ER_SUBQUERY_NO_1_ROW => b"21000",
+        }
+    }
+}
+
+#[cfg(test)]
+mod mysql_error_tests {
+    use super::ErrorKind;
+
+    #[test]
+    fn sphere_error_numbers_and_states() {
+        for (code, state) in [
+            (3049_u16, b"HY000"),
+            (3616, b"22S02"),
+            (3617, b"22S03"),
+            (3706, b"22003"),
+        ] {
+            let kind = ErrorKind::from(code);
+            assert_eq!(kind as u16, code);
+            assert_eq!(kind.sqlstate(), state);
+        }
+    }
+
+    #[test]
+    fn mysql_order_error_numbers_and_states() {
+        for code in [3029_u16, 3065, 3066] {
+            let kind = ErrorKind::from(code);
+            assert_eq!(kind as u16, code);
+            assert_eq!(kind.sqlstate(), b"HY000");
         }
     }
 }

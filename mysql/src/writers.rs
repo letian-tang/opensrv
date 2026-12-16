@@ -173,8 +173,7 @@ where
         w.write_lenenc_str(b"")?;
         w.write_lenenc_int(0xC)?;
         w.write_u16::<LittleEndian>(metadata.collation.unwrap_or_else(|| column_charset(c)))?;
-        let column_length = if c.collen == 0 { 1024 } else { c.collen };
-        w.write_u32::<LittleEndian>(column_length)?;
+        w.write_u32::<LittleEndian>(c.collen)?;
         w.write_u8(c.coltype as u8)?;
         w.write_u16::<LittleEndian>(c.colflags.bits())?;
         w.write_u8(metadata.decimals)?;
@@ -237,6 +236,43 @@ mod tests {
                 (len, 9)
             }
             marker => panic!("unexpected length-encoded integer marker: {marker:#x}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn column_definition_preserves_lengths_and_decimals() {
+        for length in [0, 28, 3068, u32::MAX] {
+            let (mut client, server) = tokio::io::duplex(128);
+            let mut writer = PacketWriter::new(server);
+            let col = Column {
+                table: String::new(),
+                column: "c".into(),
+                collen: length,
+                coltype: ColumnType::MYSQL_TYPE_VAR_STRING,
+                colflags: ColumnFlags::empty(),
+            };
+            let metadata = ColumnMetadata {
+                collation: Some(255),
+                decimals: 31,
+            };
+            write_column_definitions_41(
+                [(&col, metadata)],
+                &mut writer,
+                CapabilityFlags::CLIENT_DEPRECATE_EOF,
+                false,
+                StatusFlags::empty(),
+            )
+            .await
+            .unwrap();
+            let mut header = [0; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut payload = vec![0; header[0] as usize];
+            client.read_exact(&mut payload).await.unwrap();
+            let fixed = &payload[payload.len() - 13..];
+            assert_eq!(&fixed[..3], &[12, 255, 0]);
+            assert_eq!(&fixed[3..7], &length.to_le_bytes());
+            assert_eq!(fixed[7], col.coltype as u8);
+            assert_eq!(fixed[10], 31);
         }
     }
 
