@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 <!-- insertion marker -->
 ## Unreleased
 
+## [v0.10.7](https://github.com/letian-tang/opensrv/releases/tag/v0.10.7) - 2026-12-18
+
 - Preserve MySQL errors 3049, 3616, 3617 and 3706 and their SQLSTATEs for spherical distance calculations.
 - Preserve MySQL ORDER BY errors 3029, 3065 and 3066 with SQLSTATE HY000.
 - Send Column.collen verbatim in ColumnDefinition41. Callers that need the previous 1024-byte default must specify it explicitly.
