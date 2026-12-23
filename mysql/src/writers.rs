@@ -60,7 +60,16 @@ pub(crate) async fn write_eof_packet<W: AsyncWrite + Unpin>(
     w: &mut PacketWriter<W>,
     s: StatusFlags,
 ) -> io::Result<()> {
-    w.write_all(&[0xFE, 0x00, 0x00])?;
+    write_eof_with_warnings(w, s, 0).await
+}
+
+pub(crate) async fn write_eof_with_warnings<W: AsyncWrite + Unpin>(
+    w: &mut PacketWriter<W>,
+    s: StatusFlags,
+    warnings: u16,
+) -> io::Result<()> {
+    w.write_u8(0xFE)?;
+    w.write_u16::<LittleEndian>(warnings)?;
     w.write_u16::<LittleEndian>(s.bits())?;
     w.end_packet().await
 }

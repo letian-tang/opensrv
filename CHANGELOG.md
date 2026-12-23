@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 <!-- insertion marker -->
 ## Unreleased
 
+## [v0.10.8](https://github.com/letian-tang/opensrv/releases/tag/v0.10.8) - 2026-12-23
+
+- Add `RowWriter::finish_one_with_warnings` to report the result set's warning count in the final EOF or OK packet. Metadata terminators and existing finish methods retain their zero count.
+
 ## [v0.10.7](https://github.com/letian-tang/opensrv/releases/tag/v0.10.7) - 2026-12-18
 
 - Preserve MySQL errors 3049, 3616, 3617 and 3706 and their SQLSTATEs for spherical distance calculations.

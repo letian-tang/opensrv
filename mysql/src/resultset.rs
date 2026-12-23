@@ -206,7 +206,7 @@ impl<'a, W: AsyncWrite + Unpin + 'a> StatementMetaWriter<'a, W> {
 
 enum Finalizer {
     Ok(OkResponse),
-    Eof(StatusFlags),
+    Eof(StatusFlags, u16),
 }
 
 fn validate_metadata(columns: &[Column], metadata: &[ColumnMetadata]) -> io::Result<()> {
@@ -277,7 +277,7 @@ fn cursor_finalizer(capabilities: CapabilityFlags, status: StatusFlags) -> Final
             ..Default::default()
         })
     } else {
-        Finalizer::Eof(status)
+        Finalizer::Eof(status, 0)
     }
 }
 
@@ -454,9 +454,9 @@ impl<'a, W: AsyncWrite + Unpin> QueryResultWriter<'a, W> {
                 writers::write_ok_packet(self.writer, self.client_capabilities, ok_packet).await?;
                 status
             }
-            Some(Finalizer::Eof(mut status)) => {
+            Some(Finalizer::Eof(mut status, warnings)) => {
                 status.set(StatusFlags::SERVER_MORE_RESULTS_EXISTS, more_exists);
-                writers::write_eof_packet(self.writer, status).await?;
+                writers::write_eof_with_warnings(self.writer, status, warnings).await?;
                 status
             }
         };
@@ -852,7 +852,7 @@ impl<'a, W: AsyncWrite + Unpin + 'a> RowWriter<'a, W> {
                 self.result.as_mut().unwrap().last_end = Some(Finalizer::Ok(resp));
             } else {
                 // we wrote out at least one row
-                self.result.as_mut().unwrap().last_end = Some(Finalizer::Eof(status));
+                self.result.as_mut().unwrap().last_end = Some(Finalizer::Eof(status, 0));
             }
             self.result.as_mut().unwrap().default_status_flags = session_status_flags(status);
         }
@@ -888,6 +888,20 @@ impl<'a, W: AsyncWrite + Unpin + 'a> RowWriter<'a, W> {
         Ok(self.result.take().unwrap())
     }
 
+    /// Attach diagnostics to the final OK or legacy EOF of this result set.
+    pub async fn finish_one_with_warnings(
+        self,
+        warnings: u16,
+    ) -> io::Result<QueryResultWriter<'a, W>> {
+        let mut result = self.finish_one().await?;
+        match &mut result.last_end {
+            Some(Finalizer::Ok(packet)) => packet.warnings = warnings,
+            Some(Finalizer::Eof(_, count)) => *count = warnings,
+            None => return Err(io::Error::other("missing result terminator")),
+        }
+        Ok(result)
+    }
+
     /// End this resultset response, and indicate to the client there was an error.
     pub async fn finish_error<E>(mut self, kind: ErrorKind, msg: &E) -> io::Result<()>
     where
@@ -905,6 +919,41 @@ mod tests {
     use super::*;
 
     struct PartialFailure;
+
+    #[tokio::test]
+    async fn result_warning_count_uses_the_final_packet_only() {
+        let columns = [Column {
+            table: String::new(),
+            column: "v".into(),
+            collen: 0,
+            coltype: crate::ColumnType::MYSQL_TYPE_LONG,
+            colflags: ColumnFlags::empty(),
+        }];
+        for deprecate in [false, true] {
+            let mut wire = Vec::new();
+            let mut packet = PacketWriter::new(&mut wire);
+            let mut status = StatusFlags::SERVER_STATUS_AUTOCOMMIT;
+            let mut caps = CapabilityFlags::CLIENT_PROTOCOL_41;
+            caps.set(CapabilityFlags::CLIENT_DEPRECATE_EOF, deprecate);
+            let (result, _) = QueryResultWriter::new_tracked(&mut packet, false, caps, &mut status);
+            let rows = result.start(&columns).await.unwrap();
+            let result = rows.finish_one_with_warnings(513).await.unwrap();
+            result.no_more_results().await.unwrap();
+            let mut packets = wire.as_slice();
+            while !packets.is_empty() {
+                let size = u32::from_le_bytes([packets[0], packets[1], packets[2], 0]) as usize;
+                let body = &packets[4..4 + size];
+                packets = &packets[4 + size..];
+                if packets.is_empty() {
+                    assert_eq!(body[0], 0xfe);
+                    let offset = if deprecate { 5 } else { 1 };
+                    assert_eq!(&body[offset..offset + 2], &[1, 2]);
+                } else if body[0] == 0xfe {
+                    assert_eq!(&body[1..3], &[0, 0]);
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn cursor_status_updates_include_empty_fetch_and_error_paths() {
