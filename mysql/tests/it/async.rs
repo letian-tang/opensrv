@@ -797,6 +797,17 @@ async fn invalid_initial_database_fails_handshake_without_init() {
 impl AsyncMysqlShim<BufWriter<OwnedWriteHalf>> for WireShim {
     type Error = io::Error;
 
+    async fn on_connect_collation(&mut self, id: u16) -> Result<(), (ErrorKind, String)> {
+        // A valid UTF-8 wire ID may still be unsupported by the backend.
+        if id == 46 {
+            return Err((
+                ErrorKind::ER_UNKNOWN_COLLATION,
+                format!("unsupported backend collation {id}"),
+            ));
+        }
+        Ok(())
+    }
+
     fn default_auth_plugin(&self) -> &str {
         self.auth_plugin
     }
@@ -1115,6 +1126,44 @@ where
     S: AsyncMysqlShim<BufWriter<OwnedWriteHalf>, Error = io::Error> + Send + Sync + 'static,
 {
     start_wire_server_with_options(shim, IntermediaryOptions::default()).await
+}
+
+#[tokio::test]
+async fn backend_can_disable_tracking_and_reject_client_collation_before_init() {
+    let (mut client, server) = start_wire_server_with_options(
+        WireShim {
+            auth_plugin: opensrv_mysql::MYSQL_NATIVE_PASSWORD,
+        },
+        IntermediaryOptions {
+            initial_collation: 255,
+            enable_session_track: false,
+            ..Default::default()
+        },
+    )
+    .await;
+    let greeting = read_wire_packet(&mut client).await.unwrap().1;
+    let low = greeting.iter().position(|b| *b == 0).unwrap() + 1 + 4 + 8 + 1;
+    assert_eq!(greeting[low + 2], 255);
+    let upper = u16::from_le_bytes([greeting[low + 5], greeting[low + 6]]);
+    assert_eq!(
+        (u32::from(upper) << 16) & myc::constants::CapabilityFlags::CLIENT_SESSION_TRACK.bits(),
+        0
+    );
+    let mut response = handshake_response(opensrv_mysql::MYSQL_NATIVE_PASSWORD, Some("sample"));
+    response[8] = 46;
+    write_wire_packet(&mut client, 1, &response).await.unwrap();
+    let (seq, payload) = read_wire_packet(&mut client).await.unwrap();
+    assert_eq!(seq, 2);
+    assert_eq!(payload[0], 0xff);
+    assert_eq!(
+        u16::from_le_bytes([payload[1], payload[2]]),
+        ErrorKind::ER_UNKNOWN_COLLATION as u16
+    );
+    assert!(payload.ends_with(b"unsupported backend collation 46"));
+    assert_eq!(
+        server.await.unwrap().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
 }
 
 #[tokio::test]
@@ -1638,7 +1687,7 @@ async fn aggregate_long_data_limit_spans_all_statements() {
 }
 
 #[tokio::test]
-async fn field_list_empty_response_is_eof_even_with_deprecate_eof() {
+async fn unsupported_field_list_returns_error_and_connection_is_reusable() {
     let (mut client, server) = start_wire_server(WireShim {
         auth_plugin: opensrv_mysql::MYSQL_NATIVE_PASSWORD,
     })
@@ -1657,7 +1706,9 @@ async fn field_list_empty_response_is_eof_even_with_deprecate_eof() {
         .unwrap();
     let (seq, payload) = read_wire_packet(&mut client).await.unwrap();
     assert_eq!(seq, 1);
-    assert_eq!(payload, [0xfe, 0, 0, 2, 0]); // current AUTOCOMMIT status
+    assert_eq!(&payload[..3], &[0xff, 0xd3, 0x04]); // ER_NOT_SUPPORTED_YET
+    write_wire_packet(&mut client, 0, b"\x0e").await.unwrap();
+    assert_eq!(read_wire_packet(&mut client).await.unwrap().1[0], 0);
 
     write_wire_packet(&mut client, 0, b"\x01").await.unwrap();
     drop(client);

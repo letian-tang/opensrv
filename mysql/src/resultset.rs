@@ -143,8 +143,8 @@ impl<'a, W: AsyncWrite + Unpin + 'a> StatementMetaWriter<'a, W> {
         validate_metadata(columns, column_metadata)?;
         self.reply_inner(
             id,
-            params.iter().zip(param_metadata.iter().copied()),
-            columns.iter().zip(column_metadata.iter().copied()),
+            params.iter().zip(param_metadata.iter().cloned()),
+            columns.iter().zip(column_metadata.iter().cloned()),
         )
         .await
     }
@@ -238,6 +238,16 @@ impl<W: AsyncWrite + Unpin> CursorExecuteWriter<'_, W> {
 
     /// Publish the cursor only after the backend has successfully executed it.
     pub async fn open(self, columns: &[Column], metadata: &[ColumnMetadata]) -> io::Result<()> {
+        self.open_with_warnings(columns, metadata, 0).await
+    }
+
+    /// Warnings raised while opening the cursor belong to EXECUTE, not a later FETCH.
+    pub async fn open_with_warnings(
+        self,
+        columns: &[Column],
+        metadata: &[ColumnMetadata],
+        warnings: u16,
+    ) -> io::Result<()> {
         validate_metadata(columns, metadata)?;
         if columns.is_empty() || columns.len() > u16::MAX as usize {
             return Err(io::Error::new(
@@ -251,13 +261,17 @@ impl<W: AsyncWrite + Unpin> CursorExecuteWriter<'_, W> {
         // Suppress the ordinary metadata EOF: cursor execute has exactly one
         // terminal EOF/OK carrying CURSOR_EXISTS, including DEPRECATE_EOF clients.
         writers::column_definitions(
-            columns.iter().zip(metadata.iter().copied()),
+            columns.iter().zip(metadata.iter().cloned()),
             result.writer,
             result.client_capabilities | CapabilityFlags::CLIENT_DEPRECATE_EOF,
             status,
         )
         .await?;
-        result.last_end = Some(cursor_finalizer(result.client_capabilities, status));
+        result.last_end = Some(cursor_finalizer(
+            result.client_capabilities,
+            status,
+            warnings,
+        ));
         result.no_more_results().await?;
         *self.columns = Some(columns.to_vec());
         Ok(())
@@ -269,15 +283,20 @@ impl<W: AsyncWrite + Unpin> CursorExecuteWriter<'_, W> {
     }
 }
 
-fn cursor_finalizer(capabilities: CapabilityFlags, status: StatusFlags) -> Finalizer {
+fn cursor_finalizer(
+    capabilities: CapabilityFlags,
+    status: StatusFlags,
+    warnings: u16,
+) -> Finalizer {
     if capabilities.contains(CapabilityFlags::CLIENT_DEPRECATE_EOF) {
         Finalizer::Ok(OkResponse {
             header: 0xfe,
+            warnings,
             status_flags: status,
             ..Default::default()
         })
     } else {
-        Finalizer::Eof(status, 0)
+        Finalizer::Eof(status, warnings)
     }
 }
 
@@ -350,7 +369,7 @@ impl<'a, W: AsyncWrite + Unpin> CursorFetchWriter<'a, W> {
             StatusFlags::SERVER_STATUS_CURSOR_EXISTS
         };
         let status = session_status_flags(result.default_status_flags) | flag;
-        result.last_end = Some(cursor_finalizer(result.client_capabilities, status));
+        result.last_end = Some(cursor_finalizer(result.client_capabilities, status, 0));
         result.no_more_results().await?;
         *self.exhausted = exhausted;
         Ok(())
@@ -658,7 +677,7 @@ where
             let result = self.result.as_mut().unwrap();
             if let Some(metadata) = metadata {
                 writers::column_definitions(
-                    self.columns.iter().zip(metadata.iter().copied()),
+                    self.columns.iter().zip(metadata.iter().cloned()),
                     result.writer,
                     self.client_capabilities,
                     result.default_status_flags,

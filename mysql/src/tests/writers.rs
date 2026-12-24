@@ -70,14 +70,21 @@ async fn explicit_metadata_matches_query_and_prepare_wire() {
     ];
     let metadata = [
         ColumnMetadata {
+            origin: Some(Arc::new(crate::ColumnOrigin {
+                schema: "db".into(),
+                table: "base".into(),
+                column: "original".into(),
+            })),
             collation: Some(46),
             decimals: 0,
         },
         ColumnMetadata {
+            origin: None,
             collation: Some(45),
             decimals: 0,
         },
         ColumnMetadata {
+            origin: None,
             collation: Some(63),
             decimals: 2,
         },
@@ -96,7 +103,10 @@ async fn explicit_metadata_matches_query_and_prepare_wire() {
             .unwrap();
         drop(w);
         let query_packets = split_wire_packets(&query_wire);
-        for (packet, expected) in query_packets[1..4].iter().zip(metadata) {
+        for (packet, expected) in query_packets[1..4].iter().zip(&metadata) {
+            if expected.origin.is_some() {
+                assert!(packet.starts_with(b"\x03def\x02db\x01t\x04base\x01v\x08original"));
+            }
             let mut pos = 0;
             for _ in 0..6 {
                 pos += 1 + packet[pos] as usize;
@@ -154,18 +164,22 @@ async fn invalid_metadata_is_rejected_before_any_response() {
     for metadata in [
         vec![],
         vec![ColumnMetadata {
+            origin: None,
             collation: Some(8),
             decimals: 0,
         }],
         vec![ColumnMetadata {
+            origin: None,
             collation: Some(0),
             decimals: 0,
         }],
         vec![ColumnMetadata {
+            origin: None,
             collation: Some(65535),
             decimals: 0,
         }],
         vec![ColumnMetadata {
+            origin: None,
             collation: Some(45),
             decimals: 32,
         }],
@@ -205,6 +219,7 @@ async fn invalid_metadata_is_rejected_before_any_response() {
     // Upper UTF-8 collation IDs are legal in column metadata (u16), even though
     // the client's handshake can only express IDs up to 255.
     ColumnMetadata {
+        origin: None,
         collation: Some(309),
         decimals: 31,
     }

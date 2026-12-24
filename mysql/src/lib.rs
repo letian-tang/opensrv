@@ -82,11 +82,21 @@ pub struct Column {
     pub colflags: ColumnFlags,
 }
 
+/// Physical origin of a direct field. Table and column aliases remain on Column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnOrigin {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+}
+
 /// Optional wire metadata for a column, independent of its value encoding.
 /// Used by [`QueryResultWriter::start_with_metadata`] and
 /// [`StatementMetaWriter::reply_with_metadata`]. Existing `Column` literals remain valid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ColumnMetadata {
+    /// None for expressions with no single source field.
+    pub origin: Option<std::sync::Arc<ColumnOrigin>>,
     /// MySQL collation ID. `None` preserves the legacy type/flag inference.
     /// Explicit IDs must describe UTF-8 text or binary (63). For example, use
     /// 46 for utf8mb4_bin text even when `BINARY_FLAG` is set, and 63 for bytes.
@@ -97,7 +107,7 @@ pub struct ColumnMetadata {
 }
 
 impl ColumnMetadata {
-    pub(crate) fn validate(self) -> io::Result<()> {
+    pub(crate) fn validate(&self) -> io::Result<()> {
         if let Some(id) = self.collation.filter(|id| *id != 63) {
             validate_collation(id)
                 .map_err(|(_, message)| io::Error::new(io::ErrorKind::InvalidInput, message))?;
@@ -290,6 +300,23 @@ pub trait AsyncMysqlShim<W: Send> {
     ///
     /// Must implement `From<io::Error>` so that transport-level errors can be lifted.
     type Error: From<io::Error>;
+
+    /// Apply the negotiated UTF-8 collation after authentication, before selecting a database.
+    async fn on_connect_collation(&mut self, _id: u16) -> Result<(), (ErrorKind, String)> {
+        Ok(())
+    }
+
+    /// Return actual table fields for COM_FIELD_LIST, or an explicit error.
+    async fn on_field_list(
+        &mut self,
+        _table: &str,
+        _pattern: &str,
+    ) -> Result<Vec<(Column, ColumnMetadata)>, (ErrorKind, String)> {
+        Err((
+            ErrorKind::ER_NOT_SUPPORTED_YET,
+            "COM_FIELD_LIST unsupported".into(),
+        ))
+    }
 
     /// Server version
     fn version(&self) -> String {
@@ -505,6 +532,8 @@ pub struct IntermediaryOptions {
     /// Must identify a known utf8mb3/utf8mb4 collation; other values fail before
     /// the greeting is sent. This does not configure backend SQL sorting rules.
     pub initial_collation: u8,
+    /// Only advertise session tracking when the backend provides state changes.
+    pub enable_session_track: bool,
     /// Advertise and enforce support for multiple result sets.
     pub enable_multi_results: bool,
 }
@@ -525,6 +554,7 @@ impl Default for IntermediaryOptions {
             max_connection_long_data_size: None,
             initial_status_flags: StatusFlags::SERVER_STATUS_AUTOCOMMIT,
             initial_collation: myc::constants::UTF8MB4_GENERAL_CI as u8,
+            enable_session_track: true,
             enable_multi_results: true,
         }
     }
@@ -808,8 +838,11 @@ where
             | CapabilityFlags::CLIENT_PLUGIN_AUTH
             | CapabilityFlags::CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
             | CapabilityFlags::CLIENT_CONNECT_WITH_DB
-            | CapabilityFlags::CLIENT_SESSION_TRACK
             | CapabilityFlags::CLIENT_DEPRECATE_EOF;
+
+        if opts.enable_session_track {
+            server_capabilities |= CapabilityFlags::CLIENT_SESSION_TRACK;
+        }
 
         if opts.enable_multi_results {
             server_capabilities |=
@@ -1077,6 +1110,13 @@ where
                     self.writer.end_packet().await?;
                 }
 
+                if let Err((kind, message)) =
+                    self.shim.on_connect_collation(handshake.collation).await
+                {
+                    writers::write_err(kind, message.as_bytes(), &mut self.writer).await?;
+                    self.writer.flush_all().await?;
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, message).into());
+                }
                 let mut needs_default_ok = true;
 
                 if let Some(db_bytes) = handshake.db.as_ref() {
@@ -1501,13 +1541,43 @@ where
                                 .await?;
                             }
                         }
-                        Command::ListFields(_) => {
-                            // mysql_list_fields (CommandByte::COM_FIELD_LIST / 0x04) has been deprecated in mysql 5.7
-                            // and will be removed in a future version.
-                            // The mysql command line tool issues one of these commands after switching databases with USE <DB>.
-                            // An empty COM_FIELD_LIST response is closed by a real EOF
-                            // packet, even when the client negotiated CLIENT_DEPRECATE_EOF.
-                            writers::write_eof_packet(&mut self.writer, self.status_flags).await?;
+                        Command::ListFields(data) => {
+                            let fields = match std::str::from_utf8(data)
+                                .ok()
+                                .and_then(|s| s.split_once('\0'))
+                            {
+                                Some((table, pattern)) if !table.is_empty() => {
+                                    self.shim.on_field_list(table, pattern).await
+                                }
+                                _ => Err((
+                                    ErrorKind::ER_MALFORMED_PACKET,
+                                    "invalid COM_FIELD_LIST".into(),
+                                )),
+                            };
+                            match fields {
+                                Ok(fields) => {
+                                    for (_, meta) in &fields {
+                                        meta.validate()?;
+                                    }
+                                    // No column count. Even DEPRECATE_EOF clients expect a real EOF here.
+                                    writers::write_column_definitions_41(
+                                        fields
+                                            .iter()
+                                            .map(|(c, m)| (c, m.clone()))
+                                            .collect::<Vec<_>>(),
+                                        &mut self.writer,
+                                        self.client_capabilities
+                                            - CapabilityFlags::CLIENT_DEPRECATE_EOF,
+                                        true,
+                                        self.status_flags,
+                                    )
+                                    .await?;
+                                }
+                                Err((kind, message)) => {
+                                    writers::write_err(kind, message.as_bytes(), &mut self.writer)
+                                        .await?
+                                }
+                            }
                         }
                         Command::Init(schema) => {
                             let schema_str = match ::std::str::from_utf8(schema) {

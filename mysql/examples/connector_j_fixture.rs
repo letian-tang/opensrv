@@ -60,18 +60,22 @@ fn metadata_columns() -> ([Column; 4], [ColumnMetadata; 4]) {
         ],
         [
             ColumnMetadata {
+                origin: None,
                 collation: Some(46),
                 decimals: 0,
             },
             ColumnMetadata {
+                origin: None,
                 collation: Some(45),
                 decimals: 0,
             },
             ColumnMetadata {
+                origin: None,
                 collation: Some(63),
                 decimals: 0,
             },
             ColumnMetadata {
+                origin: None,
                 collation: Some(63),
                 decimals: 2,
             },
@@ -88,14 +92,17 @@ fn temporal_columns() -> ([Column; 3], [ColumnMetadata; 3]) {
         ],
         [
             ColumnMetadata {
+                origin: None,
                 collation: Some(63),
                 decimals: 0,
             },
             ColumnMetadata {
+                origin: None,
                 collation: Some(63),
                 decimals: 6,
             },
             ColumnMetadata {
+                origin: None,
                 collation: Some(63),
                 decimals: 6,
             },

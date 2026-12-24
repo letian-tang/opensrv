@@ -18,6 +18,14 @@ impl<W: AsyncWrite + Send + Unpin> AsyncMysqlShim<W> for Session {
     async fn authenticate(&self, _: &str, _: &[u8], _: &[u8], _: &[u8]) -> bool {
         true
     }
+    async fn on_field_list(
+        &mut self,
+        table: &str,
+        pattern: &str,
+    ) -> Result<Vec<(Column, ColumnMetadata)>, (ErrorKind, String)> {
+        assert_eq!((table, pattern), ("table", "v%"));
+        Ok(vec![(columns()[0].clone(), ColumnMetadata::default())])
+    }
     async fn on_prepare<'a>(
         &'a mut self,
         _: &'a str,
@@ -214,7 +222,15 @@ async fn session_status_survives_queries_and_auxiliary_commands() {
             .await;
             command(&mut client, &[0x1a, 7, 0, 0, 0], trans).await;
             command(&mut client, b"\x02db", trans).await;
-            command(&mut client, b"\x04table\0", trans).await;
+            write(&mut client, 0, b"\x04table\0v%").await;
+            let (seq, field) = read(&mut client).await;
+            assert_eq!(seq, 1);
+            assert!(field.starts_with(b"\x03def"));
+            assert_eq!(field.last(), Some(&0xfb));
+            let (seq, eof) = read(&mut client).await;
+            assert_eq!(seq, 2);
+            assert_eq!(eof[0], 0xfe);
+            assert_status(&eof, trans);
             write(&mut client, 0, b"\x03error").await;
             assert_eq!(read(&mut client).await.1[0], 0xff);
             command(&mut client, b"\x0e", trans).await;

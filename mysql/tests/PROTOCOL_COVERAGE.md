@@ -1,5 +1,11 @@
 # MySQL 协议持续审查清单
 
+## 连接协商与列来源
+
+后端可通过 on_connect_collation 应用登录包选择的排序规则，在 on_init 之前完成。未实现状态跟踪的后端可关闭 enable_session_track。ColumnMetadata 可携带 ColumnOrigin，新增字段后请更新结构体字面量或使用 Default，复用元数据时按引用传递或 clone。旧的 Column 字面量无需改变。
+
+writers 的 explicit_metadata_matches_query_and_prepare_wire 比较结果集与 PREPARE 的来源字段。session_status_survives_queries_and_auxiliary_commands 检查 COM_FIELD_LIST 的列定义、NULL 默认值标记、无列数前缀、EOF 和事务状态。未提供后端时返回 1235，unsupported_field_list_returns_error_and_connection_is_reusable 覆盖错误后 PING。
+
 范围：opensrv 的 classic protocol，不实现 SQL 执行器、不修改 nimbus-db。
 这是覆盖证据清单，不是“完全兼容 MySQL 8”的声明。官方基线固定为 MySQL 8.0.46；
 真实 Java 驱动固定为 Connector/J 8.4.0 和 9.7.0，独立 JVM、独立测试报告，并检查实际加载版本。
