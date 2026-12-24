@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 <!-- insertion marker -->
 ## Unreleased
 
+## [v0.10.10](https://github.com/letian-tang/opensrv/releases/tag/v0.10.10) - 2026-12-25
+
+- Apply the negotiated collation before selecting the initial database and support backend field listing with COM_FIELD_LIST.
+- Report physical column origins alongside aliases and let backends disable session tracking.
+- Callers constructing ColumnMetadata and IntermediaryOptions must account for the new origin and enable_session_track fields. ColumnMetadata now implements Clone without Copy.
+
 ## [v0.10.9](https://github.com/letian-tang/opensrv/releases/tag/v0.10.9) - 2026-12-24
 
 - Preserve MySQL error numbers 3064, 3141, 3143, 3144, 3146, 3149, 3153, 3157 and 3165 with their SQLSTATEs.

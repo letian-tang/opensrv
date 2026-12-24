@@ -1,6 +1,6 @@
 [package]
 name = "opensrv-mysql"
-version = "0.10.9"
+version = "0.10.10"
 authors = ["guzai-tang@163.com"]
 edition = "2021"
 license = "Apache-2.0"
