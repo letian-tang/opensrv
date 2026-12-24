@@ -18,7 +18,7 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
-use mysql_common::constants::{CapabilityFlags, ColumnFlags, StatusFlags};
+use mysql_common::constants::{CapabilityFlags, StatusFlags};
 use tokio::io::AsyncWrite;
 
 use crate::packet_writer::PacketWriter;
@@ -728,17 +728,10 @@ where
             }
 
             if v.is_null() {
-                if c.colflags.contains(ColumnFlags::NOT_NULL_FLAG) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "given NULL value for NOT NULL column",
-                    ));
-                } else {
-                    // https://web.archive.org/web/20170404144156/https://dev.mysql.com/doc/internals/en/null-bitmap.html
-                    // NULL-bitmap-byte = ((field-pos + offset) / 8)
-                    // NULL-bitmap-bit  = ((field-pos + offset) % 8)
-                    self.data[1 + (self.col + 2) / 8] |= 1u8 << ((self.col + 2) % 8);
-                }
+                // Protocol_binary::store_null encodes the actual row. A
+                // ROLLUP subtotal can be NULL even when the original field
+                // retained NOT_NULL in the result set metadata.
+                self.data[1 + (self.col + 2) / 8] |= 1u8 << ((self.col + 2) % 8);
                 Ok(())
             } else {
                 v.to_mysql_bin(
@@ -917,6 +910,42 @@ impl<'a, W: AsyncWrite + Unpin + 'a> RowWriter<'a, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mysql_common::constants::ColumnFlags;
+
+    #[tokio::test]
+    async fn binary_null_bitmap_is_independent_of_field_flags() {
+        let columns: Vec<_> = (0..7)
+            .map(|i| Column {
+                table: String::new(),
+                column: i.to_string(),
+                collen: 11,
+                coltype: crate::ColumnType::MYSQL_TYPE_LONG,
+                colflags: ColumnFlags::NOT_NULL_FLAG,
+            })
+            .collect();
+        let mut wire = Vec::new();
+        let mut writer = PacketWriter::new(&mut wire);
+        let mut rows = QueryResultWriter::new(
+            &mut writer,
+            true,
+            CapabilityFlags::CLIENT_PROTOCOL_41,
+            StatusFlags::empty(),
+        )
+        .start(&columns)
+        .await
+        .unwrap();
+        for _ in &columns {
+            rows.write_col(None::<i32>).unwrap();
+        }
+        assert_eq!(rows.data.as_slice(), &[0, 0xfc, 1]);
+        rows.end_row().await.unwrap();
+        for _ in &columns {
+            rows.write_col(1i32).unwrap();
+        }
+        assert_eq!(&rows.data[..3], &[0, 0, 0]);
+        rows.end_row().await.unwrap();
+        rows.finish().await.unwrap();
+    }
 
     struct PartialFailure;
 

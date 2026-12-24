@@ -1913,8 +1913,17 @@ pub enum ErrorKind {
     ER_SLAVE_HAS_MORE_GTIDS_THAN_MASTER = 1885,
     ER_AGGREGATE_ORDER_NON_AGG_QUERY = 3029,
     ER_STD_OVERFLOW_ERROR = 3049,
+    ER_INCORRECT_TYPE = 3064,
     ER_FIELD_IN_ORDER_NOT_SELECT = 3065,
     ER_AGGREGATE_IN_ORDER_NOT_SELECT = 3066,
+    ER_INVALID_JSON_TEXT_IN_PARAM = 3141,
+    ER_INVALID_JSON_PATH = 3143,
+    ER_INVALID_JSON_CHARSET = 3144,
+    ER_INVALID_TYPE_FOR_JSON = 3146,
+    ER_INVALID_JSON_PATH_WILDCARD = 3149,
+    ER_JSON_VACUOUS_PATH = 3153,
+    ER_JSON_DOCUMENT_TOO_DEEP = 3157,
+    ER_INVALID_JSON_PATH_ARRAY_CELL = 3165,
     ER_LONGITUDE_OUT_OF_RANGE = 3616,
     ER_LATITUDE_OUT_OF_RANGE = 3617,
     ER_NONPOSITIVE_RADIUS = 3706,
@@ -2813,8 +2822,17 @@ impl From<u16> for ErrorKind {
             1885_u16 => ErrorKind::ER_SLAVE_HAS_MORE_GTIDS_THAN_MASTER,
             3029_u16 => ErrorKind::ER_AGGREGATE_ORDER_NON_AGG_QUERY,
             3049_u16 => ErrorKind::ER_STD_OVERFLOW_ERROR,
+            3064_u16 => ErrorKind::ER_INCORRECT_TYPE,
             3065_u16 => ErrorKind::ER_FIELD_IN_ORDER_NOT_SELECT,
             3066_u16 => ErrorKind::ER_AGGREGATE_IN_ORDER_NOT_SELECT,
+            3141_u16 => ErrorKind::ER_INVALID_JSON_TEXT_IN_PARAM,
+            3143_u16 => ErrorKind::ER_INVALID_JSON_PATH,
+            3144_u16 => ErrorKind::ER_INVALID_JSON_CHARSET,
+            3146_u16 => ErrorKind::ER_INVALID_TYPE_FOR_JSON,
+            3149_u16 => ErrorKind::ER_INVALID_JSON_PATH_WILDCARD,
+            3153_u16 => ErrorKind::ER_JSON_VACUOUS_PATH,
+            3157_u16 => ErrorKind::ER_JSON_DOCUMENT_TOO_DEEP,
+            3165_u16 => ErrorKind::ER_INVALID_JSON_PATH_ARRAY_CELL,
             3616_u16 => ErrorKind::ER_LONGITUDE_OUT_OF_RANGE,
             3617_u16 => ErrorKind::ER_LATITUDE_OUT_OF_RANGE,
             3706_u16 => ErrorKind::ER_NONPOSITIVE_RADIUS,
@@ -2876,6 +2894,14 @@ impl ErrorKind {
             ErrorKind::ER_XA_RBDEADLOCK => b"XA102",
             ErrorKind::ER_XAER_OUTSIDE => b"XAE09",
             ErrorKind::ER_DATETIME_FUNCTION_OVERFLOW => b"22008",
+            ErrorKind::ER_INVALID_JSON_TEXT_IN_PARAM
+            | ErrorKind::ER_INVALID_JSON_CHARSET
+            | ErrorKind::ER_INVALID_TYPE_FOR_JSON
+            | ErrorKind::ER_JSON_DOCUMENT_TOO_DEEP => b"22032",
+            ErrorKind::ER_INVALID_JSON_PATH
+            | ErrorKind::ER_INVALID_JSON_PATH_WILDCARD
+            | ErrorKind::ER_JSON_VACUOUS_PATH
+            | ErrorKind::ER_INVALID_JSON_PATH_ARRAY_CELL => b"42000",
             ErrorKind::ER_LONGITUDE_OUT_OF_RANGE => b"22S02",
             ErrorKind::ER_LATITUDE_OUT_OF_RANGE => b"22S03",
             ErrorKind::ER_NONPOSITIVE_RADIUS
@@ -3113,6 +3139,7 @@ impl ErrorKind {
             | ErrorKind::ER_TABLE_NOT_LOCKED_FOR_WRITE
             | ErrorKind::ER_TABLE_NOT_LOCKED
             | ErrorKind::ER_AGGREGATE_ORDER_NON_AGG_QUERY
+            | ErrorKind::ER_INCORRECT_TYPE
             | ErrorKind::ER_FIELD_IN_ORDER_NOT_SELECT
             | ErrorKind::ER_STD_OVERFLOW_ERROR
             | ErrorKind::ER_AGGREGATE_IN_ORDER_NOT_SELECT
@@ -3735,6 +3762,21 @@ impl ErrorKind {
 #[cfg(test)]
 mod mysql_error_tests {
     use super::ErrorKind;
+
+    #[test]
+    fn json_error_numbers_and_states() {
+        for (codes, state) in [
+            (&[3064_u16][..], b"HY000"),
+            (&[3141_u16, 3144, 3146, 3157][..], b"22032"),
+            (&[3143, 3149, 3153, 3165][..], b"42000"),
+        ] {
+            for &code in codes {
+                let kind = ErrorKind::from(code);
+                assert_eq!(kind as u16, code);
+                assert_eq!(kind.sqlstate(), state);
+            }
+        }
+    }
 
     #[test]
     fn sphere_error_numbers_and_states() {

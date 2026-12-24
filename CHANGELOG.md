@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 <!-- insertion marker -->
 ## Unreleased
 
+## [v0.10.9](https://github.com/letian-tang/opensrv/releases/tag/v0.10.9) - 2026-12-24
+
+- Preserve MySQL error numbers 3064, 3141, 3143, 3144, 3146, 3149, 3153, 3157 and 3165 with their SQLSTATEs.
+- Encode NULL in the binary row bitmap even when the column carries the NOT_NULL flag. This allows ROLLUP subtotal rows to keep the original column metadata.
+
 ## [v0.10.8](https://github.com/letian-tang/opensrv/releases/tag/v0.10.8) - 2026-12-23
 
 - Add `RowWriter::finish_one_with_warnings` to report the result set's warning count in the final EOF or OK packet. Metadata terminators and existing finish methods retain their zero count.
